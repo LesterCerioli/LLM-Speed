@@ -244,14 +244,14 @@ class GeradorEFDICMSIPI:
         """Bloco E - Apuração do ICMS e IPI."""
         self._arquivo.adicionar_linha_raw(criar_registro("E001", "0"))
 
-        # E100 - Período de Apuração do ICMS
+        
         self._arquivo.adicionar_linha_raw(criar_registro(
             "E100",
             self.periodo.data_inicio,
             self.periodo.data_fim,
         ))
 
-        # E110 - Apuração do ICMS - Operações Próprias
+        
         total_debitos = sum(nf.valor_icms for nf in self.periodo.notas_saida)
         total_creditos = sum(nf.valor_icms for nf in self.periodo.notas_entrada)
         saldo_devedor = max(Decimal("0"), total_debitos - total_creditos)
@@ -287,7 +287,7 @@ class GeradorEFDICMSIPI:
         total_ipi_creditos = sum(nf.valor_ipi for nf in self.periodo.notas_entrada)
         saldo_ipi = max(Decimal("0"), total_ipi_debitos - total_ipi_creditos)
 
-        # E510 - Apuração do IPI por CST
+        
         self._arquivo.adicionar_linha_raw(criar_registro(
             "E510",
             "50",               # CST_IPI
@@ -295,7 +295,7 @@ class GeradorEFDICMSIPI:
             Decimal("0"),       # VL_BC_PROD
         ))
 
-        # E520 - Apuração do IPI
+        
         self._arquivo.adicionar_linha_raw(criar_registro(
             "E520",
             Decimal("0"),           # VL_SD_ANT_IPI
@@ -313,7 +313,7 @@ class GeradorEFDICMSIPI:
     def _bloco_h(self) -> None:
         """Bloco H - Inventário Físico."""
         self._arquivo.adicionar_linha_raw(criar_registro("H001", "1"))
-        # H005 - Totais do Inventário
+        
         data_inv = self.periodo.data_fim
         total_inv = sum(m.valor_total for m in self.periodo.movimentacoes)
         self._arquivo.adicionar_linha_raw(criar_registro(
@@ -335,6 +335,79 @@ class GeradorEFDICMSIPI:
             ))
         self._arquivo.adicionar_linha_raw(criar_registro("H990", "0"))
 
+    def _bloco_g(self) -> None:
+        """
+        Bloco G — CIAP: Controle de Crédito do ICMS do Ativo Permanente.
+        Escritura os créditos de ICMS sobre bens do ativo imobilizado (1/48 avos).
+        IND_MOV=1 (sem movimento) quando não há ativos com ICMS a creditar.
+        """
+        
+        ind_mov = "1"
+        self._arquivo.adicionar_linha_raw(criar_registro("G001", ind_mov))
+
+        if ind_mov == "0":
+            # G110 — período de apuração do CIAP
+            self._arquivo.adicionar_linha_raw(criar_registro(
+                "G110",
+                self.periodo.data_inicio,
+                self.periodo.data_fim,
+                "0,00",   # VL_ICMS_ANT_P (saldo inicial)
+                "48",     # NUM_PARC (número de parcelas — bens do ativo: 48 meses)
+            ))
+            
+            self._arquivo.adicionar_linha_raw(criar_registro(
+                "G125",
+                "",          # COD_IND_BEM
+                self.periodo.data_inicio,
+                "AT",        # COD_CCUS (centro de custo)
+                "0,00",      # VL_ICMS_OP
+                "0,00",      # VL_ICMS_ST
+                "0,00",      # VL_ICMS_FRT
+                "0,00",      # VL_ICMS_DIF
+                "48",        # NUM_PARC
+                "0,00",      # VL_PARC_PASS
+            ))
+
+        qt = self._arquivo.total_linhas() + 1
+        self._arquivo.adicionar_linha_raw(criar_registro("G990", qt))
+
+    def _bloco_k(self) -> None:
+        """
+        Bloco K — Controle da Produção e do Estoque.
+        Obrigatório para industriais/atacadistas acima do limite (IN RFB 1.600/2015).
+        IND_MOV=1 quando não há movimentação de produção no período.
+        """
+        # IND_MOV: 0=com dados, 1=sem movimento de produção
+        ind_mov = "0" if self.periodo.movimentacoes else "1"
+        self._arquivo.adicionar_linha_raw(criar_registro("K001", ind_mov))
+
+        if ind_mov == "0":
+            # K010 — estabelecimento industrial
+            # IND_TIPO_CONTRIBUINTE: 0=industrial, 1=industrial misto, 2=atacadista
+            self._arquivo.adicionar_linha_raw(criar_registro("K010", "0"))
+
+            # K100 — período de apuração
+            self._arquivo.adicionar_linha_raw(criar_registro(
+                "K100",
+                self.periodo.data_inicio,
+                self.periodo.data_fim,
+            ))
+
+            # K200 — estoque escriturado por produto
+            for mov in self.periodo.movimentacoes:
+                if hasattr(mov, "produto") and hasattr(mov, "quantidade"):
+                    self._arquivo.adicionar_linha_raw(criar_registro(
+                        "K200",
+                        self.periodo.data_fim,           # DT_EST
+                        mov.produto.codigo,              # COD_ITEM
+                        mov.quantidade,                  # QTD
+                        mov.produto.unidade,             # UNID
+                        "0",                             # IND_EST: 0=estoque real
+                    ))
+
+        qt = self._arquivo.total_linhas() + 1
+        self._arquivo.adicionar_linha_raw(criar_registro("K990", qt))
+
     def _bloco_1(self) -> None:
         """Bloco 1 - Outras Informações."""
         self._arquivo.adicionar_linha_raw(criar_registro("1001", "1"))
@@ -343,8 +416,12 @@ class GeradorEFDICMSIPI:
     def _bloco_9(self) -> None:
         """Bloco 9 - Controle e Encerramento do Arquivo."""
         self._arquivo.adicionar_linha_raw(criar_registro("9001", "0"))
-        qt_total = self._arquivo.total_linhas() + 3
-        self._arquivo.adicionar_linha_raw(criar_registro("9900", "0000", "1"))
+        qt_total = self._arquivo.total_linhas() + 4
+        # registros de controle por bloco
+        for reg, qt in [("0000", 1), ("C001", 1), ("E001", 1),
+                         ("G001", 1), ("H001", 1), ("K001", 1),
+                         ("1001", 1), ("9001", 1)]:
+            self._arquivo.adicionar_linha_raw(criar_registro("9900", reg, qt))
         self._arquivo.adicionar_linha_raw(criar_registro("9990", qt_total))
         self._arquivo.adicionar_linha_raw(criar_registro("9999", qt_total + 1))
 
@@ -353,7 +430,9 @@ class GeradorEFDICMSIPI:
         self._bloco_0()
         self._bloco_c()
         self._bloco_e()
+        self._bloco_g()
         self._bloco_h()
+        self._bloco_k()
         self._bloco_1()
         self._bloco_9()
         return self._arquivo.salvar(diretorio)
