@@ -32,7 +32,7 @@ class ConfigECD:
 
 
 class GeradorECD:
-    """Gera o arquivo ECD conforme leiaute da Receita Federal."""
+    
 
     def __init__(
         self,
@@ -147,10 +147,10 @@ class GeradorECD:
         ))
 
     def _bloco_i(self) -> None:
-        """Bloco I - Lançamentos do Diário."""
+        
         self._arquivo.adicionar_linha_raw(criar_registro("I001", "0"))
 
-        # I010 - Identificação do Livro Diário
+        
         self._arquivo.adicionar_linha_raw(criar_registro(
             "I010",
             "G",   # ind_lc (G=Livro Diário)
